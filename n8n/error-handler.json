@@ -1,0 +1,86 @@
+{
+  "name": "LendLoop - automation errors",
+  "nodes": [
+    {
+      "id": "error-trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "sign-error-write-back",
+      "name": "Sign error write-back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\n// Shared helper: HMAC-SHA256 over \"<timestamp>.<body>\", matching convex/lib/domain.ts\nconst crypto = require('crypto');\nfunction sign(secret, body) {\n  const timestamp = Math.floor(Date.now() / 1000).toString();\n  const signature = crypto.createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');\n  return { timestamp, signature };\n}\n\nconst body = JSON.stringify({\n  kind: 'automation_error',\n  detail: (($json.workflow && $json.workflow.name) || 'workflow') + ': ' + (($json.execution && $json.execution.error && $json.execution.error.message) || 'failed'),\n  idempotencyKey: 'error:' + (($json.workflow && $json.workflow.id) || 'wf') + ':' + (($json.execution && $json.execution.id) || Date.now())\n});\nconst { timestamp, signature } = sign($env.LENDLOOP_HMAC_SECRET, body);\nreturn [{ json: { body, headers: { 'content-type': 'application/json', 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature } } }];\n"
+      }
+    },
+    {
+      "id": "report-failure-to-convex",
+      "name": "Report failure to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LENDLOOP_CONVEX_BASE_URL + '/automation/activity' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": []
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sign error write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign error write-back": {
+      "main": [
+        [
+          {
+            "node": "Report failure to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "LendLoop - automation errors"
+  },
+  "pinData": {}
+}
