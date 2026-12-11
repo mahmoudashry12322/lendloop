@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { getBackend } from "@/lib/backend";
 import { actorOf, getSessionUser } from "@/lib/session";
 import { formatDate } from "@/lib/format";
@@ -11,8 +12,10 @@ export default async function AdminPage({
 }) {
   const { error } = await searchParams;
   const user = await getSessionUser();
+  if (!user) redirect("/sign-in");
+  if (user.role !== "admin") redirect("/app");
   const backend = await getBackend();
-  const actor = actorOf(user!);
+  const actor = actorOf(user);
 
   const [loans, users, allTools] = await Promise.all([
     backend.allLoans(actor),

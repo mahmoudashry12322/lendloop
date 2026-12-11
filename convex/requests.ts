@@ -1,12 +1,13 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import { mutation, query } from "./_generated/server";
+import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { actorOf, requireUser } from "./lib/auth";
+import { enforce } from "./lib/policy";
 import {
   assertCanRequest,
+  assertToolFree,
   assertTransition,
-  idempotencyKey,
   isOverdue,
   validateDateRange,
   type RequestStatus,
@@ -18,6 +19,16 @@ const statusValidator = v.union(
   v.literal("returned"),
   v.literal("cancelled"),
 );
+
+/** The approved (still open) loan on a tool, if any. Overdue loans count: the tool is still out. */
+async function activeLoan(ctx: QueryCtx, toolId: Id<"tools">, except?: Id<"requests">) {
+  const approved = await ctx.db
+    .query("requests")
+    .withIndex("by_tool", (q) => q.eq("toolId", toolId))
+    .filter((q) => q.eq(q.field("status"), "approved"))
+    .collect();
+  return approved.find((r) => r._id !== except) ?? null;
+}
 
 async function toRow(ctx: any, req: Doc<"requests">, actorId: string) {
   const [tool, owner, borrower] = await Promise.all([
@@ -67,8 +78,10 @@ export const create = mutation({
     const tool = await ctx.db.get(args.toolId);
     if (!tool) throw new ConvexError("That listing no longer exists.");
 
-    assertCanRequest(actorOf(user), { ownerId: tool.ownerId, removed: tool.removed });
-    validateDateRange(args.startDate, args.endDate);
+    enforce(() => assertCanRequest(actorOf(user), { ownerId: tool.ownerId, removed: tool.removed }));
+    enforce(() => validateDateRange(args.startDate, args.endDate));
+    const onLoan = (await activeLoan(ctx, tool._id)) !== null;
+    enforce(() => assertToolFree(onLoan));
 
     const requestId = await ctx.db.insert("requests", {
       toolId: tool._id,
@@ -98,16 +111,23 @@ export const respond = mutation({
     const req = await ctx.db.get(args.requestId);
     if (!req) throw new ConvexError("That request no longer exists.");
 
-    assertTransition(
-      actorOf(user),
-      {
-        toolOwnerId: req.toolOwnerId,
-        borrowerId: req.borrowerId,
-        status: req.status,
-        endDate: req.endDate,
-      },
-      args.next as RequestStatus,
+    enforce(() =>
+      assertTransition(
+        actorOf(user),
+        {
+          toolOwnerId: req.toolOwnerId,
+          borrowerId: req.borrowerId,
+          status: req.status,
+          endDate: req.endDate,
+        },
+        args.next as RequestStatus,
+      ),
     );
+    if (args.next === "approved") {
+      // Two pending requests for the same tool: only one of them can become a loan.
+      const onLoan = (await activeLoan(ctx, req.toolId, req._id)) !== null;
+      enforce(() => assertToolFree(onLoan));
+    }
 
     await ctx.db.patch(req._id, { status: args.next, updatedAt: Date.now() });
     await ctx.scheduler.runAfter(0, internal.automation.notifyRequest, {

@@ -1,15 +1,14 @@
 import { cookies } from "next/headers";
 import type { Actor, SessionUser } from "./types";
 import { userById } from "./preview/store";
+import { clerkEnabled } from "./mode";
 
 /**
- * Clerk is used whenever its keys are configured. Without them the app runs in
- * preview mode against the in-memory store, so the UI can be reviewed (and
- * screenshotted) without provisioning an account.
+ * Clerk + Convex are used whenever their keys are configured (see lib/mode.ts).
+ * Without them the app runs in preview mode against the in-memory store, so the
+ * UI can be reviewed (and screenshotted) without provisioning an account.
  */
-export const clerkEnabled = Boolean(
-  process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY,
-);
+export { clerkEnabled };
 
 export const PREVIEW_COOKIE = "lendloop_preview_user";
 

@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { idempotencyKey, signBody } from "./lib/domain";
+import { idempotencyKey, notificationRecipient, signBody } from "./lib/domain";
 
 /**
  * Records an automation event exactly once per idempotency key.
@@ -62,6 +62,7 @@ export const notifyRequest = internalAction({
 
     const context = await ctx.runQuery(internal.automation.requestContext, {
       requestId: args.requestId,
+      event: args.event,
     });
     if (!context) return;
 
@@ -107,20 +108,21 @@ export const notifyRequest = internalAction({
 });
 
 export const requestContext = internalQuery({
-  args: { requestId: v.id("requests") },
+  args: { requestId: v.id("requests"), event: v.string() },
   handler: async (ctx, args) => {
     const req = await ctx.db.get(args.requestId);
     if (!req) return null;
     const tool = await ctx.db.get(req.toolId);
-    const borrower = await ctx.db.get(req.borrowerId);
-    // The borrower is the one who needs to hear about a status change.
+    // A new or cancelled request goes to the lender; approve/decline/return to the borrower.
+    const recipientId = notificationRecipient(args.event) === "owner" ? req.toolOwnerId : req.borrowerId;
+    const recipient = await ctx.db.get(recipientId);
     return {
       toolName: tool?.name ?? "a tool",
       category: tool?.category ?? "other",
       startDate: req.startDate,
       endDate: req.endDate,
-      recipientEmail: borrower?.email ?? "",
-      recipientName: borrower?.name ?? "Neighbour",
+      recipientEmail: recipient?.email ?? "",
+      recipientName: recipient?.name ?? "Neighbour",
     };
   },
 });

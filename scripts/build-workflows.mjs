@@ -21,7 +21,9 @@ const verifyCode = `${HMAC_CODE}
 const secret = $env.LENDLOOP_HMAC_SECRET;
 const item = $input.first().json;
 const headers = item.headers || {};
-const raw = typeof item.body === 'string' ? item.body : JSON.stringify(item.body || {});
+const raw = typeof item.rawBody === 'string'
+  ? item.rawBody
+  : (typeof item.body === 'string' ? item.body : JSON.stringify(item.body || {}));
 const timestamp = headers['x-lendloop-timestamp'];
 const signature = headers['x-lendloop-signature'];
 
@@ -56,6 +58,13 @@ const { timestamp, signature } = sign($env.LENDLOOP_HMAC_SECRET, body);
 return [{ json: { body, headers: { 'content-type': 'application/json', 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature } } }];
 `;
 
+const signedWriteBackHeaders = {
+  parameters: [
+    { name: "x-lendloop-timestamp", value: "={{ $json.headers['x-lendloop-timestamp'] }}" },
+    { name: "x-lendloop-signature", value: "={{ $json.headers['x-lendloop-signature'] }}" },
+  ],
+};
+
 const node = (name, type, typeVersion, position, parameters, extra = {}) => ({
   id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
   name,
@@ -87,7 +96,7 @@ const requestNotification = workflow(
       path: "lendloop/request",
       httpMethod: "POST",
       responseMode: "responseNode",
-      options: {},
+      options: { rawBody: true },
     }, { webhookId: "lendloop-request" }),
     node("Verify signature", "n8n-nodes-base.code", 2, [220, 0], { jsCode: verifyCode }),
     node("Signature valid?", "n8n-nodes-base.if", 2, [440, 0], {
@@ -122,13 +131,13 @@ const requestNotification = workflow(
       method: "POST",
       url: "={{ $env.LENDLOOP_CONVEX_BASE_URL + '/automation/activity' }}",
       sendHeaders: true,
-      headerParameters: { parameters: [] },
+      headerParameters: signedWriteBackHeaders,
       sendBody: true,
-      specifyBody: "json",
-      jsonBody: "={{ $json.body }}",
+      contentType: "raw",
+      rawContentType: "application/json",
+      body: "={{ $json.body }}",
       options: {
         timeout: 10000,
-        response: { response: { neverError: true } },
       },
     }, {
       retryOnFail: true,
@@ -140,6 +149,11 @@ const requestNotification = workflow(
       respondWith: "json",
       responseBody: '={{ { "ok": true } }}',
       options: { responseCode: 200 },
+    }),
+    node("Respond 502", "n8n-nodes-base.respondToWebhook", 1.1, [1320, 140], {
+      respondWith: "json",
+      responseBody: '={{ { "error": "write_back_failed" } }}',
+      options: { responseCode: 502 },
     }),
   ],
   {
@@ -156,7 +170,7 @@ const requestNotification = workflow(
     "Write back to Convex": {
       main: [
         [{ node: "Respond 200", type: "main", index: 0 }],
-        [{ node: "Respond 401", type: "main", index: 0 }],
+        [{ node: "Respond 502", type: "main", index: 0 }],
       ],
     },
   },
@@ -203,10 +217,11 @@ return [{ json: $json }];`,
       method: "POST",
       url: "={{ $env.LENDLOOP_CONVEX_BASE_URL + '/automation/activity' }}",
       sendHeaders: true,
-      headerParameters: { parameters: [] },
+      headerParameters: signedWriteBackHeaders,
       sendBody: true,
-      specifyBody: "json",
-      jsonBody: "={{ $json.body }}",
+      contentType: "raw",
+      rawContentType: "application/json",
+      body: "={{ $json.body }}",
       options: { timeout: 10000 },
     }, { retryOnFail: true, maxTries: 3, waitBetweenTries: 10000, onError: "continueErrorOutput" }),
   ],
@@ -236,10 +251,11 @@ const errorHandler = workflow(
       method: "POST",
       url: "={{ $env.LENDLOOP_CONVEX_BASE_URL + '/automation/activity' }}",
       sendHeaders: true,
-      headerParameters: { parameters: [] },
+      headerParameters: signedWriteBackHeaders,
       sendBody: true,
-      specifyBody: "json",
-      jsonBody: "={{ $json.body }}",
+      contentType: "raw",
+      rawContentType: "application/json",
+      body: "={{ $json.body }}",
       options: { timeout: 10000 },
     }, { retryOnFail: true, maxTries: 3, waitBetweenTries: 5000 }),
   ],

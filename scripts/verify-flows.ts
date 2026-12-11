@@ -9,6 +9,7 @@
  *   npm run verify
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFileSync } from "node:fs";
 import { previewStore, resetPreview } from "../lib/preview/store";
 import { PolicyError, verifyBody } from "../convex/lib/domain";
 
@@ -89,6 +90,12 @@ previewStore.setTrusted(layla, "u_youssef", true);
 check("an admin can mark a trusted lender", previewStore.listUsers(layla).find((u) => u.id === "u_youssef")?.trustedLender === true);
 
 console.log("\n3. Request lifecycle");
+await throws(
+  "cannot request a tool that is already on loan",
+  () => previewStore.createRequest(omar, "t_drill", "2026-12-20", "2026-12-22"),
+  "unavailable",
+);
+
 await previewStore.createRequest(youssef, "t_ladder", "2026-12-20", "2026-12-22");
 const created = previewStore.myRequests(youssef).find((r) => r.toolName === "Aluminium ladder 3m");
 check("request starts as pending", created?.status === "pending");
@@ -100,6 +107,11 @@ await throws(
 
 await previewStore.respond(omar, created!.id, "approved");
 check("the tool owner can approve", previewStore.incoming(omar).find((r) => r.id === created!.id)?.status === "approved");
+await throws(
+  "cannot approve a second pending request on the same tool while it is on loan",
+  () => previewStore.respond(omar, "r_pending", "approved"),
+  "unavailable",
+);
 try {
   await previewStore.respond(omar, created!.id, "approved");
   check("approving twice is rejected", false);
@@ -112,6 +124,15 @@ check("the lender can mark it returned", previewStore.incoming(omar).find((r) =>
 console.log("\n4. Signed n8n webhook");
 await new Promise((r) => setTimeout(r, 150));
 check("every lifecycle event was delivered", received.length >= 3, `${received.length} received`);
+const parsedEvents = received.map((r) => JSON.parse(r.body));
+check(
+  "request_created notifies the tool owner",
+  parsedEvents.find((e) => e.event === "request_created")?.recipientEmail === "omar@example.com",
+);
+check(
+  "request_approved notifies the borrower",
+  parsedEvents.find((e) => e.event === "request_approved")?.recipientEmail === "youssef@example.com",
+);
 const valid = await verifyBody(SECRET, received[0], received[0].body);
 check("the receiver accepted the signature", valid.ok, valid.reason);
 const tampered = await verifyBody(SECRET, received[0], received[0].body.replace("ladder", "drill"));
@@ -137,6 +158,17 @@ const overdue = previewStore.overdueLoans();
 check("finds the loan that is past its return date", overdue.some((l) => l.requestId === "r_overdue"));
 check("does not include pending requests", overdue.every((l) => l.requestId !== "r_pending"));
 check("carries a stable idempotency key", overdue[0]?.idempotencyKey === `r_overdue:reminder:${overdue[0]?.endDate}`);
+
+console.log("\n7. n8n exported workflows");
+for (const file of ["n8n/request-notification.json", "n8n/overdue-reminders.json", "n8n/error-handler.json"]) {
+  const wf = JSON.parse(readFileSync(file, "utf8"));
+  const httpNodes = wf.nodes.filter((n: { type: string }) => n.type === "n8n-nodes-base.httpRequest");
+  const allSigned = httpNodes.every((n: any) => {
+    const names = (n.parameters?.headerParameters?.parameters ?? []).map((p: any) => p.name);
+    return names.includes("x-lendloop-timestamp") && names.includes("x-lendloop-signature");
+  });
+  check(`${file} signs every HTTP request to Convex`, httpNodes.length > 0 && allSigned);
+}
 
 server.close();
 console.log(`\n${failures === 0 ? "All checks passed." : `${failures} check(s) failed.`}`);

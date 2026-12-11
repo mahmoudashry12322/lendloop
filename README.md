@@ -115,8 +115,10 @@ CLERK_JWT_ISSUER_DOMAIN=https://your-app.clerk.accounts.dev
 NEXT_PUBLIC_CONVEX_URL=https://your-deployment.convex.cloud
 LENDLOOP_HMAC_SECRET=$(openssl rand -hex 32)
 N8N_REQUEST_WEBHOOK_URL=http://localhost:5678/webhook/lendloop/request
-LENDLOOP_CONVEX_BASE_URL=https://your-deployment.convex.cloud
+LENDLOOP_CONVEX_BASE_URL=https://your-deployment.convex.site
 ```
+
+*(Note: `NEXT_PUBLIC_CONVEX_URL` uses `.convex.cloud`, while Convex HTTP actions in `LENDLOOP_CONVEX_BASE_URL` use `.convex.site`.)*
 
 Then tell Convex about the issuer and the shared secret:
 
@@ -129,12 +131,14 @@ npx convex env set N8N_REQUEST_WEBHOOK_URL http://host.docker.internal:5678/webh
 ### 2. n8n
 
 ```bash
-cp .env.n8n.example .env.n8n     # N8N_ENCRYPTION_KEY + the same LENDLOOP_HMAC_SECRET
-docker compose up -d
+cp .env.n8n.example .env.n8n     # N8N_ENCRYPTION_KEY + LENDLOOP_HMAC_SECRET + LENDLOOP_CONVEX_BASE_URL (.convex.site)
+docker compose --env-file .env.n8n up -d
 ```
 
-Import the three JSON files from `n8n/`, then set the workflow's environment access to read
-`LENDLOOP_HMAC_SECRET` and `LENDLOOP_CONVEX_BASE_URL` (docker-compose already passes both).
+Import the three JSON files from `n8n/`. Both `LENDLOOP_HMAC_SECRET` and `LENDLOOP_CONVEX_BASE_URL`
+are passed into n8n via `docker-compose.yml`. After importing, select `LendLoop - automation errors`
+as the Error Workflow in the settings of the other two workflows (n8n binds error workflows by ID
+after import).
 
 ### 3. App
 

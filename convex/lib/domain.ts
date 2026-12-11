@@ -77,6 +77,22 @@ export function assertCanRequest(actor: Actor, tool: ToolRef): void {
 }
 
 /**
+ * One active loan per tool: a tool that is out cannot be requested, and an owner
+ * cannot approve a second request while the first loan is still open.
+ */
+export function assertToolFree(onLoan: boolean): void {
+  if (onLoan) throw new PolicyError("unavailable", "That tool is on loan right now.");
+}
+
+/**
+ * Who has to hear about a lifecycle event: the lender when a request arrives or
+ * a borrower cancels, the borrower when the lender approves, declines or closes.
+ */
+export function notificationRecipient(event: string): "owner" | "borrower" {
+  return event === "request_created" || event === "request_cancelled" ? "owner" : "borrower";
+}
+
+/**
  * Single source of truth for the request state machine.
  * pending  -> approved | declined   (tool owner only)
  * approved -> returned              (tool owner)

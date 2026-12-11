@@ -14,7 +14,9 @@
         "path": "lendloop/request",
         "httpMethod": "POST",
         "responseMode": "responseNode",
-        "options": {}
+        "options": {
+          "rawBody": true
+        }
       },
       "webhookId": "lendloop-request"
     },
@@ -28,7 +30,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "\n// Shared helper: HMAC-SHA256 over \"<timestamp>.<body>\", matching convex/lib/domain.ts\nconst crypto = require('crypto');\nfunction sign(secret, body) {\n  const timestamp = Math.floor(Date.now() / 1000).toString();\n  const signature = crypto.createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');\n  return { timestamp, signature };\n}\n\nconst secret = $env.LENDLOOP_HMAC_SECRET;\nconst item = $input.first().json;\nconst headers = item.headers || {};\nconst raw = typeof item.body === 'string' ? item.body : JSON.stringify(item.body || {});\nconst timestamp = headers['x-lendloop-timestamp'];\nconst signature = headers['x-lendloop-signature'];\n\nif (!secret || !timestamp || !signature) {\n  return [{ json: { ok: false, reason: 'missing_secret_or_headers', body: item.body } }];\n}\n\nconst expected = crypto.createHmac('sha256', secret).update(timestamp + '.' + raw).digest('hex');\nconst fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300;\nconst same = expected.length === signature.length &&\n  crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature.toLowerCase()));\n\nreturn [{ json: { ok: fresh && same, reason: fresh ? (same ? null : 'bad_signature') : 'stale_timestamp', payload: item.body } }];\n"
+        "jsCode": "\n// Shared helper: HMAC-SHA256 over \"<timestamp>.<body>\", matching convex/lib/domain.ts\nconst crypto = require('crypto');\nfunction sign(secret, body) {\n  const timestamp = Math.floor(Date.now() / 1000).toString();\n  const signature = crypto.createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');\n  return { timestamp, signature };\n}\n\nconst secret = $env.LENDLOOP_HMAC_SECRET;\nconst item = $input.first().json;\nconst headers = item.headers || {};\nconst raw = typeof item.rawBody === 'string'\n  ? item.rawBody\n  : (typeof item.body === 'string' ? item.body : JSON.stringify(item.body || {}));\nconst timestamp = headers['x-lendloop-timestamp'];\nconst signature = headers['x-lendloop-signature'];\n\nif (!secret || !timestamp || !signature) {\n  return [{ json: { ok: false, reason: 'missing_secret_or_headers', body: item.body } }];\n}\n\nconst expected = crypto.createHmac('sha256', secret).update(timestamp + '.' + raw).digest('hex');\nconst fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300;\nconst same = expected.length === signature.length &&\n  crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature.toLowerCase()));\n\nreturn [{ json: { ok: fresh && same, reason: fresh ? (same ? null : 'bad_signature') : 'stale_timestamp', payload: item.body } }];\n"
       }
     },
     {
@@ -120,18 +122,23 @@
         "url": "={{ $env.LENDLOOP_CONVEX_BASE_URL + '/automation/activity' }}",
         "sendHeaders": true,
         "headerParameters": {
-          "parameters": []
+          "parameters": [
+            {
+              "name": "x-lendloop-timestamp",
+              "value": "={{ $json.headers['x-lendloop-timestamp'] }}"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.headers['x-lendloop-signature'] }}"
+            }
+          ]
         },
         "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ $json.body }}",
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
         "options": {
-          "timeout": 10000,
-          "response": {
-            "response": {
-              "neverError": true
-            }
-          }
+          "timeout": 10000
         }
       },
       "retryOnFail": true,
@@ -153,6 +160,23 @@
         "responseBody": "={{ { \"ok\": true } }}",
         "options": {
           "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "respond-502",
+      "name": "Respond 502",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        140
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"write_back_failed\" } }}",
+        "options": {
+          "responseCode": 502
         }
       }
     }
@@ -231,7 +255,7 @@
         ],
         [
           {
-            "node": "Respond 401",
+            "node": "Respond 502",
             "type": "main",
             "index": 0
           }

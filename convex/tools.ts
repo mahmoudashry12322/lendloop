@@ -1,7 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { actorOf, currentUser, requireUser } from "./lib/auth";
+import { actorOf, requireUser } from "./lib/auth";
+import { enforce } from "./lib/policy";
 import {
   PolicyError,
   assertOwnsTool,
@@ -98,7 +99,7 @@ export const create = mutation({
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    const input = validateToolInput(args);
+    const input = enforce(() => validateToolInput(args));
     return await ctx.db.insert("tools", {
       ownerId: user._id,
       ...input,
@@ -121,8 +122,8 @@ export const update = mutation({
     const tool = await ctx.db.get(args.toolId);
     if (!tool) throw new ConvexError("That listing no longer exists.");
     const ref: ToolRef = { ownerId: tool.ownerId, removed: tool.removed };
-    assertOwnsTool(actorOf(user), ref); // enforced here, not in the UI
-    const input = validateToolInput(args);
+    enforce(() => assertOwnsTool(actorOf(user), ref)); // enforced here, not in the UI
+    const input = enforce(() => validateToolInput(args));
     await ctx.db.patch(tool._id, input);
   },
 });
@@ -135,7 +136,7 @@ export const remove = mutation({
     if (!tool) return;
     const actor = actorOf(user);
     if (actor.role !== "admin") {
-      assertOwnsTool(actor, { ownerId: tool.ownerId, removed: tool.removed });
+      enforce(() => assertOwnsTool(actor, { ownerId: tool.ownerId, removed: tool.removed }));
     }
     await ctx.db.patch(tool._id, { removed: true });
     await ctx.db.insert("auditLog", {

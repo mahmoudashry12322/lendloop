@@ -10,9 +10,11 @@ import {
   assertAdmin,
   assertCanRequest,
   assertOwnsTool,
+  assertToolFree,
   assertTransition,
   idempotencyKey,
   isOverdue,
+  notificationRecipient,
   signBody,
   validateDateRange,
   validateToolInput,
@@ -207,7 +209,8 @@ async function emitWebhook(event: string, req: RequestRowDb) {
     return;
   }
   const tool = db.tools.find((t) => t.id === req.toolId);
-  const borrower = userById(req.borrowerId);
+  const recipientId = notificationRecipient(event) === "owner" ? req.toolOwnerId : req.borrowerId;
+  const recipient = userById(recipientId);
   const body = JSON.stringify({
     event,
     requestId: req.id,
@@ -215,8 +218,8 @@ async function emitWebhook(event: string, req: RequestRowDb) {
     category: tool?.category ?? "other",
     startDate: req.startDate,
     endDate: req.endDate,
-    recipientEmail: borrower?.email ?? "",
-    recipientName: borrower?.name ?? "Neighbour",
+    recipientEmail: recipient?.email ?? "",
+    recipientName: recipient?.name ?? "Neighbour",
   });
   const { timestamp, signature } = await signBody(secret, body);
   try {
@@ -308,6 +311,7 @@ export const previewStore = {
     if (!tool) throw new PolicyError("gone", "That listing no longer exists.");
     assertCanRequest(actor, { ownerId: tool.ownerId, removed: tool.removed });
     validateDateRange(startDate, endDate);
+    assertToolFree(!isAvailable(tool.id));
     const req: RequestRowDb = {
       id: uid("r"),
       toolId: tool.id,
@@ -331,6 +335,10 @@ export const previewStore = {
       { toolOwnerId: req.toolOwnerId, borrowerId: req.borrowerId, status: req.status, endDate: req.endDate },
       next,
     );
+    if (next === "approved") {
+      const onLoan = db.requests.some((r) => r.toolId === req.toolId && r.status === "approved" && r.id !== req.id);
+      assertToolFree(onLoan);
+    }
     req.status = next;
     req.updatedAt = Date.now();
     await emitWebhook(`request_${next}`, req);

@@ -9,5 +9,6 @@ const UserButton = dynamic(
 
 /** Only mounted in Clerk mode (the preview build has no Clerk provider). */
 export function ClerkUserBadge() {
-  return <UserButton afterSignOutUrl="/" />;
+  // The sign-out destination is set on <ClerkProvider> (afterSignOutUrl).
+  return <UserButton />;
 }
