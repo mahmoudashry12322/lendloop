@@ -1,0 +1,24 @@
+# Self-hosted n8n for the LendLoop automation workflows.
+# Secrets come from .env.n8n (never from the exported workflow JSON).
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:1.71.3
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:5678/
+      - GENERIC_TIMEZONE=UTC
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - LENDLOOP_HMAC_SECRET=${LENDLOOP_HMAC_SECRET}
+      - LENDLOOP_CONVEX_BASE_URL=${LENDLOOP_PUBLIC_BASE_URL}
+      - N8N_DIAGNOSTICS_ENABLED=false
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n:/workflows:ro
+volumes:
+  n8n_data:
